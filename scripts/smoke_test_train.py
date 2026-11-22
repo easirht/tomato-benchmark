@@ -126,6 +126,19 @@ def main():
     q_ok = len(csv) == 2 and (csv.status == "done").all()
     print(f"[8] queue runner, 2 shards -> runs.csv has {len(csv)} done rows: {'PASS' if q_ok else 'FAIL'}")
     ok &= q_ok
+    # ---- 9. image-root handling: hash ignores the machine-specific path; shallow search finds the top-level copy
+    from tomatobench.data import find_color_root, image_root
+    nested = tmp / "inp" / "plantvillage-dataset" / "plantvillage dataset" / "color" / "Tomato___x"
+    top = tmp / "inp" / "plantvillage-dataset" / "color" / "Tomato___x"
+    nested.mkdir(parents=True); top.mkdir(parents=True)
+    found = find_color_root(tmp / "inp")
+    cA = load_config(REPO / "configs", exp="smoke", overrides=["data.image_root=/a"], platform="local", repo_root=REPO)
+    cB = load_config(REPO / "configs", exp="smoke", overrides=["data.image_root=/b"], platform="local", repo_root=REPO)
+    cC = dict(cA); cC["data"] = dict(cA["data"], image_root="/does/not/exist"); cC["paths"] = dict(cA["paths"], data_root=str(tmp / "inp"))
+    top_color = top.parent
+    r9 = (found == top_color and config_hash(cA) == config_hash(cB) and image_root(cC) == top_color)
+    print(f"[9] shallow image-root search + hash ignores image_root: {'PASS' if r9 else 'FAIL'}")
+    ok &= r9
     print("\nALL CHECKS PASSED" if ok else "\nSOME CHECKS FAILED")
     sys.exit(0 if ok else 1)
 

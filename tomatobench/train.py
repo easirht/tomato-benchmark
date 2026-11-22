@@ -126,11 +126,24 @@ def _save_preds(path, ids, y, logits):
     df.to_csv(path, index=False)
 
 
-def train_one(cfg: dict, repo_root: str = ".", budget=None, log=print) -> dict:
+def _flush_print(*a):
+    print(*a, flush=True)
+
+
+def train_one(cfg: dict, repo_root: str = ".", budget=None, log=None) -> dict:
+    log = log or _flush_print
     run_id, chash, run_dir = make_run_id(cfg), config_hash(cfg), run_dir_for(cfg)
+    _t = {"t": time.time(), "t0": time.time()}
+
+    def tick(msg):                                   # phase timer: shows where wall-clock time goes
+        now = time.time()
+        log(f"[{run_id}] [phase] {msg}: {now - _t['t']:.1f}s (since start {now - _t['t0']:.0f}s)")
+        _t["t"] = now
+
     mgr = CheckpointManager(run_dir, run_id, chash, search_dirs=cfg["paths"].get("persist_dirs", []))
     if mgr.is_done():
         return {"run_id": run_id, "status": "already_done"}
+    tick("checkpoint manager / is_done")
 
     seed = int(get_by_path(cfg, "run.seed", 0))
     set_seed(seed, bool(cfg["train"].get("deterministic", False)))
@@ -148,6 +161,7 @@ def train_one(cfg: dict, repo_root: str = ".", budget=None, log=print) -> dict:
     ds_val = LeafDataset(splits["val"], root, False, **mk)
     val_loader = make_loader(ds_val, bs * 2, False, nw, seed, cuda)
     healthy_idx = list(dcfg["class_names"]).index(dcfg["healthy_class"])
+    tick("split + image root + datasets")
 
     model, mean, std = build_model(cfg)
     model = model.to(device)
@@ -155,6 +169,7 @@ def train_one(cfg: dict, repo_root: str = ".", budget=None, log=print) -> dict:
         model = model.to(memory_format=torch.channels_last)
     mean_t = torch.tensor(mean, device=device).view(1, 3, 1, 1)
     std_t = torch.tensor(std, device=device).view(1, 3, 1, 1)
+    tick("model creation + pretrained weights + to(device)")
     opt = build_optimizer(model, cfg)
     try:
         scaler = torch.amp.GradScaler("cuda", enabled=amp)
@@ -175,6 +190,7 @@ def train_one(cfg: dict, repo_root: str = ".", budget=None, log=print) -> dict:
     log(f"[{run_id}] device={device} params={count_params(model) / 1e6:.2f}M train={len(ds_train)} "
         f"val={len(ds_val)} steps/epoch={steps_per_epoch}")
 
+    tick("optimizer / loss / resume")
     finished = bad >= patience or start >= cap
     epoch = start - 1
     for epoch in range(start, cap if not finished else start):
@@ -182,7 +198,11 @@ def train_one(cfg: dict, repo_root: str = ".", budget=None, log=print) -> dict:
         loader = make_loader(ds_train, bs, True, nw, seed * 1000 + epoch, cuda)   # epoch-level shuffle seed
         model.train()
         run_loss, n_seen = 0.0, 0
+        t_loop = time.time()
         for step, (x, y, _) in enumerate(loader):
+            if step == 0 and epoch == start:
+                log(f"[{run_id}] [phase] first batch of the first epoch arrived after {time.time() - t0:.1f}s "
+                    "(worker start-up + first file reads)")
             lr = lr_at(epoch * steps_per_epoch + step, steps_per_epoch, float(tr["lr"]), int(tr["warmup_epochs"]),
                        int(tr["horizon_epochs"]), float(tr["min_lr"]))
             for g in opt.param_groups:
@@ -200,6 +220,8 @@ def train_one(cfg: dict, repo_root: str = ".", budget=None, log=print) -> dict:
             run_loss += float(loss.detach()) * len(y)
             n_seen += len(y)
         train_sec = time.time() - t0
+        if epoch == start:
+            log(f"[{run_id}] [phase] first epoch: training loop {time.time() - t_loop:.1f}s")
 
         lv, yv, _ = predict(model, val_loader, mean_t, std_t, cuda, amp)
         pv = lv.argmax(1)
@@ -232,10 +254,14 @@ def train_one(cfg: dict, repo_root: str = ".", budget=None, log=print) -> dict:
             return {"run_id": run_id, "status": "interrupted", "epochs_done": epoch + 1}
 
     # ------------------------------------------------------------------ finalise from best-VALIDATION weights
+    tick("training loop total")
     best_state = mgr.load_best()
     model.load_state_dict(best_state["model"])
+    tick("load best weights")
     lv, yv, iv = predict(model, val_loader, mean_t, std_t, cuda, amp)
+    tick("final validation pass")
     m_val = compute_metrics(yv, lv, healthy_idx, K)
+    tick("validation metrics")
     np.save(run_dir / "val_logits.npy", lv)
     _save_preds(run_dir / "val_predictions.csv", iv, yv, lv)
     (run_dir / "metrics_val.json").write_text(json.dumps(m_val, indent=2))
@@ -251,6 +277,7 @@ def train_one(cfg: dict, repo_root: str = ".", budget=None, log=print) -> dict:
         (run_dir / "metrics_test.json").write_text(json.dumps(m_test, indent=2))
         mgr.mark_test_evaluated({k: m_test[k] for k in ("macro_f1", "accuracy", "balanced_accuracy")})
 
+    tick("save + mark_done (+ test)")
     rec = make_record(
         cfg, "done", repo_root, lr=float(tr["lr"]), input_mask=dcfg.get("input_mask", "none"),
         best_epoch=best_epoch + 1, epochs_run=len(history), best_val_macro_f1=best,
@@ -264,6 +291,7 @@ def train_one(cfg: dict, repo_root: str = ".", budget=None, log=print) -> dict:
         n_params_m=round(count_params(model) / 1e6, 3),
         model_mb=round(Path(mgr.best_path).stat().st_size / 1e6, 1),
         train_seconds=round(sum(h["epoch_seconds"] for h in history), 1))
+    tick("make_record (environment snapshot)")
     (run_dir / "final_record.json").write_text(json.dumps(rec, indent=2, default=str))
     try:
         mgr.last_path.unlink()          # resume state no longer needed; saves disk space

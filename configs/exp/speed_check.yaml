@@ -1,0 +1,12 @@
+# Short diagnostic: 2 epochs of every main model at the frozen LR, seed 999 (not a benchmark seed), validation only.
+# Purpose: measure seconds/epoch and hidden overhead per run, and make sure no model diverges at lr 5e-4.
+exp_name: speed_check
+train:
+  epochs: 2
+  horizon_epochs: 2
+  warmup_epochs: 1
+eval:
+  test: false
+queue:
+  models: [deit_small_patch16_224, convnext_tiny, swin_tiny_patch4_window7_224, efficientnet_b0, mobilevit_s, resnet50]
+  seeds: [999]

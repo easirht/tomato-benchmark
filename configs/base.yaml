@@ -65,7 +65,8 @@ train:
     patience: 10
     min_delta: 0.0001
   optimizer: adamw          # timm create_optimizer_v2 (no weight decay on bias / norm)
-  lr: 0.0002                # PLACEHOLDER until the validation-only LR check (exp/lr_check.yaml) is run, then FROZEN
+  lr: 0.0005                # FROZEN. Chosen by exp/lr_check.yaml with the pre-declared rule (mean best-val macro-F1 over
+                            # resnet50 + deit_small: 0.9909 at 5e-4; 5e-4 is the largest value of the grid)
   weight_decay: 0.05
   warmup_epochs: 2          # linear warm-up, per step
   horizon_epochs: 25        # cosine decays to min_lr over this many epochs, then stays at min_lr.

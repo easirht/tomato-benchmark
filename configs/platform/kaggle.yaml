@@ -3,3 +3,5 @@ checkpoint:
   max_wall_hours: 8.0
 train:
   num_workers: 2
+data:
+  image_root: /kaggle/temp/color   # fast local copy made by the commit cell; /kaggle/input is network-backed and slow

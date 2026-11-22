@@ -102,6 +102,8 @@ def config_hash(cfg: dict, length: int = 10) -> str:
     c = copy.deepcopy(cfg)
     c.pop("paths", None)
     c.pop("runtime", None)
+    if isinstance(c.get("data"), dict):
+        c["data"].pop("image_root", None)        # a machine-specific path, not part of the experiment
     if isinstance(c.get("run"), dict):
         c["run"].pop("seed", None)
     blob = json.dumps(c, sort_keys=True, default=str)

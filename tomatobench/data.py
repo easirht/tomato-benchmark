@@ -24,22 +24,40 @@ _BILINEAR = getattr(getattr(Image, "Resampling", Image), "BILINEAR")
 _FILL = 124                                        # mid-gray used for masked-out pixels (~ImageNet mean)
 
 
-def find_color_root(search_root: str | Path) -> Path:
+def find_color_root(search_root: str | Path, max_depth: int = 4) -> Path:
     """Find the PlantVillage `color` folder (a dir named 'color' that contains Tomato* subfolders).
-    The Kaggle dataset has a duplicate nested copy; the shallowest match is used."""
-    cands = []
-    for d in Path(search_root).rglob("*"):
-        if d.is_dir() and d.name.lower() == "color" and any(
-                c.is_dir() and c.name.lower().startswith("tomato") for c in d.iterdir()):
-            cands.append(d)
+
+    Shallow search: never descends into `color` / `grayscale` / `segmented` (they hold >100k files on the
+    network-backed /kaggle/input; a full rglob there took minutes before every run). The Kaggle dataset has a
+    duplicate nested copy; the shallowest match is used.
+    """
+    cands, stack = [], [(Path(search_root), 0)]
+    while stack:
+        d, depth = stack.pop()
+        try:
+            kids = [c for c in d.iterdir() if c.is_dir()]
+        except OSError:
+            continue
+        for c in kids:
+            low = c.name.lower()
+            if low == "color":
+                if any(k.name.lower().startswith("tomato") for k in c.iterdir()):
+                    cands.append(c)
+            elif low not in ("grayscale", "segmented") and depth < max_depth:
+                stack.append((c, depth + 1))
     if not cands:
         sys.exit(f"[ERROR] no 'color' folder with Tomato* subfolders under {search_root}")
     return sorted(cands, key=lambda p: len(p.parts))[0]
 
 
 def image_root(cfg: dict) -> Path:
+    """cfg.data.image_root if it exists (Kaggle: a fast local copy), else search under paths.data_root."""
     r = cfg["data"].get("image_root")
-    return Path(r) if r else find_color_root(cfg["paths"]["data_root"])
+    if r and Path(r).is_dir():
+        return Path(r)
+    if r:
+        print(f"[warn] data.image_root {r} not found, searching under {cfg['paths']['data_root']} (slower)", flush=True)
+    return find_color_root(cfg["paths"]["data_root"])
 
 
 def load_split(cfg: dict) -> dict:

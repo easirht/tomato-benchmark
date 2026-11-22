@@ -1,20 +1,47 @@
 %%bash
 # ^ this line MUST be the very first line of the Kaggle cell.
 # Settings: Accelerator = GPU T4 x2, Internet = on. Then Save Version > Save & Run All (Commit).
-# Between commit runs change only EXP: lr_check -> bg_test -> main_benchmark.
+# Change only EXP (and TIMEOUT). Order: speed_check -> bg_test -> main_benchmark.
 set -e
-export EXP=lr_check
+export EXP=speed_check
+export TIMEOUT=25m
 cd /kaggle/working
 rm -rf tomato-benchmark
 git clone -q https://github.com/easirht/tomato-benchmark.git
 cd tomato-benchmark
 test -f splits/split_v2.csv || { echo "splits/split_v2.csv missing on GitHub"; exit 1; }
 pip install -q timm==1.0.11
+
+echo "=== copy the 10 tomato class folders from the slow network disk to fast local disk ==="
+SRC=/kaggle/input/plantvillage-dataset/color
+DST=/kaggle/temp/color
+mkdir -p $DST
+time (ls "$SRC" | grep '^Tomato___' | xargs -P 10 -I{} cp -r "$SRC/{}" "$DST/")
+N=$(find $DST -type f | wc -l); echo "copied files: $N (expected 18160)"
+test "$N" -eq 18160 || { echo "copy incomplete"; exit 1; }
+
 python scripts/check_env.py | head -20
-python scripts/smoke_test_train.py 2>&1 | tail -3
-CUDA_VISIBLE_DEVICES=0 python scripts/run_queue.py --exp $EXP --shard 0/2 --set train.num_workers=2 > /kaggle/working/log_gpu0.txt 2>&1 &
-CUDA_VISIBLE_DEVICES=1 python scripts/run_queue.py --exp $EXP --shard 1/2 --set train.num_workers=2 > /kaggle/working/log_gpu1.txt 2>&1 &
-wait
-echo "================ GPU0 log (last 40 lines) ================"; tail -40 /kaggle/working/log_gpu0.txt
-echo "================ GPU1 log (last 40 lines) ================"; tail -40 /kaggle/working/log_gpu1.txt
+echo "=== CPU self-test (full output) ==="
+CUDA_VISIBLE_DEVICES="" python scripts/smoke_test_train.py 2>&1 | grep -v -i warn | tail -15 || true
+
+# log GPU utilisation every 10 s (is the GPU waiting for data?)
+nvidia-smi --query-gpu=timestamp,index,utilization.gpu,memory.used --format=csv -l 10 > /kaggle/working/gpu_util.csv &
+SMI=$!
+CUDA_VISIBLE_DEVICES=0 timeout $TIMEOUT python -u scripts/run_queue.py --exp $EXP --shard 0/2 --set train.num_workers=2 > /kaggle/working/log_gpu0.txt 2>&1 &
+P0=$!
+CUDA_VISIBLE_DEVICES=1 timeout $TIMEOUT python -u scripts/run_queue.py --exp $EXP --shard 1/2 --set train.num_workers=2 > /kaggle/working/log_gpu1.txt 2>&1 &
+P1=$!
+wait $P0 || true
+wait $P1 || true
+kill $SMI 2>/dev/null || true
+echo "================ GPU0 log ================"; grep -E "phase|ep +[0-9]+/|DONE|=====|Error|error" /kaggle/working/log_gpu0.txt | tail -60
+echo "================ GPU1 log ================"; grep -E "phase|ep +[0-9]+/|DONE|=====|Error|error" /kaggle/working/log_gpu1.txt | tail -60
+echo "================ GPU utilisation (mean per GPU) ================"
+python - <<'PY'
+import pandas as pd
+d = pd.read_csv("/kaggle/working/gpu_util.csv"); d.columns = [c.strip() for c in d.columns]
+d["util"] = d["utilization.gpu [%]"].astype(str).str.replace("%", "").astype(float)
+print(d.groupby("index").util.describe()[["count", "mean", "50%", "max"]])
+PY
 python scripts/summarize_runs.py --exp $EXP || true
+rm -rf /kaggle/working/runs
