@@ -1,0 +1,8 @@
+# ONE Python cell (NOT %%bash) for the helper notebook. CPU only: Accelerator = None, Internet = on.
+# Do NOT click Save Version. Run the cell with the play button, then stop the session with the power icon.
+!rm -rf /kaggle/working/tomato-benchmark
+!git clone -q https://github.com/easirht/tomato-benchmark.git /kaggle/working/tomato-benchmark
+%cd /kaggle/working/tomato-benchmark
+!python scripts/smoke_test_analysis.py 2>&1 | tail -8
+%run scripts/collect_runs.py --versions 6 7 --out /kaggle/working/collected
+%run scripts/analyze_benchmark.py --collected /kaggle/working/collected --out /kaggle/working/analysis --boot 5000
