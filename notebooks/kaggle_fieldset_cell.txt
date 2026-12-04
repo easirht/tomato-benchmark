@@ -1,0 +1,10 @@
+# ONE Python cell for the helper notebook (NOT %%bash). Internet = on.
+# Accelerator: GPU T4 is faster (a few minutes) but None also works (about 10-15 minutes on CPU). Set it BEFORE starting the session.
+# Do NOT click Save Version. When it has finished, copy the printed tables, then stop the session with the power icon.
+!rm -rf /kaggle/working/tomato-benchmark
+!git clone -q https://github.com/easirht/tomato-benchmark.git /kaggle/working/tomato-benchmark
+%cd /kaggle/working/tomato-benchmark
+!pip install -q timm==1.0.11
+!python scripts/smoke_test_fieldset.py 2>&1 | grep -v -i warn | tail -8
+%run scripts/eval_fieldset.py --root /kaggle/working/PlantDoc --out /kaggle/working/fieldset_out
+%run scripts/analyze_fieldset.py --fieldset-dir /kaggle/working/fieldset_out --out /kaggle/working/fieldset_analysis --boot 5000
