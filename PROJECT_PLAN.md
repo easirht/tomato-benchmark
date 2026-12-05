@@ -214,6 +214,52 @@ keep outputs small (never zip embeddings.npy) and re-generate from scripts inste
 folder (Add file > Upload files) and the file name must match exactly.
 USER NOTES: explanations in Banglish; user is a beginner; give one step at a time with exact clicks; always say CPU vs GPU.
 
+## 6n. RQ5 lab-to-field: DECISIONS (confirmed by the author, 30 Nov) and scripts (written; CPU-tested on SYNTHETIC data only, not yet run on real weights)
+Quota on 30 Nov: 30 h available of 30 h (weekly reset happened). The 4 decisions were accepted as proposed (they are about rigour, not about flattering the result):
+ (1) all 746 PlantDoc tomato images are the test set (never trained on); (2) the 2 spider_mites images are excluded from every metric and reported separately; macro-F1 is over the 8 classes present;
+ (3) our class target_spot has no PlantDoc counterpart: predicting it counts as an error (STRICT, primary); (4) PlantDoc 'Tomato leaf' is mapped to healthy (flagged as a caveat).
+ Added before seeing any result: SECONDARY metric 'restricted' (argmax over the 8 present classes only) and SENSITIVITY on PlantDoc's own small test/ folder (n=69). Eval transform = the frozen one (squash-resize to 224x224, model-specific normalisation).
+Files: tomatobench/fieldsets.py (explicit PlantDoc mapping; refuses unmapped tomato folders), scripts/eval_fieldset.py (loads every main_benchmark best.pt of Versions 6 and 7 SEQUENTIALLY via kagglehub, saves logits; bg_test skipped),
+ scripts/analyze_fieldset.py (strict/restricted macro-F1 and accuracy, seed CI and image-bootstrap CI, gap to the in-distribution score with CI, pairwise paired bootstrap + Holm, per-class recall, top confusions),
+ scripts/smoke_test_fieldset.py (5 checks PASS on synthetic data), notebooks/kaggle_fieldset_cell.txt (one Python cell for the helper notebook).
+User still has to: upload these files to GitHub (scripts/, tomatobench/, notebooks/), check PlantDoc LICENSE.txt (CC BY 4.0?), run the cell, paste the printed tables.
+PROGRESS SNAPSHOT (30 Nov, rough, my own estimate ~40% of the whole project, ~35% of the experiments, writing 0%):
+ DONE: D1 literature table (36 verified papers), D2 environment/config/checkpoint code, D3 dataset audit + leakage-controlled split (frozen), D4 baseline: 6 models x 5 seeds + LR check + bg_test + image-level statistics (RQ1 in-distribution).
+ IN PROGRESS: RQ5 lab-to-field (scripts ready).
+ NOT STARTED: RQ3 robustness (inference only, cheap), RQ2 enhancement, RQ4 low-data, RQ6 resolution (optional), D5 segmentation + severity (needs manual masks; biggest cost), Grad-CAM/explainability, LaTeX tables/figures script,
+ D8 demo, D9 report sections (introduction, related work, methods), D10 journal list + reproducibility package, D11/12 final report, second field set (Tomato-Village, availability unchecked).
+ FINDINGS SO FAR (candidate contributions): (a) leakage audit: a random split puts a >=0.90-cosine near-copy of ~41% of test images in train; group-aware split + purge removes it; residual leakage does not explain the scores;
+ (b) acquisition-source confound: source family predicts class 0.9999 and four corner patches alone give macro-F1 0.81; (c) multi-seed benchmark: no reliable image-level ranking among six models; (d) RQ5 pending.
+ Honest outlook: with PlantVillage + PlantDoc only (no own phone set) the work is an audit/benchmark paper; RQ5+RQ3+RQ2 decide the strength. Quota is not the bottleneck (about 6-10 GPU hours for the rest, 30 available); the author's time is.
+ PRIORITY: P1 RQ5, RQ3, RQ2 (efficientnet_b0 x 3 seeds x 5 enhancements), RQ4 (1%/10%, 2 models x 3 seeds), start writing in parallel; P2 segmentation (maybe small SAM-assisted pilot or future work); P3 RQ6, demo.
+
+## 6o. RQ5 RESULT: PlantVillage-trained models on PlantDoc (REAL; helper notebook, GPU T4, all 30 runs from Versions 6 and 7; strict protocol of 6n)
+Test set: 744 PlantDoc tomato images (8 classes in the macro average; 2 spider_mites images excluded: 0 of 2 correct for every model). Per class: septoria 151, late_blight 111, bacterial_spot 110, leaf_mold 91, early_blight 88, YLCV 76, healthy 63, mosaic 54.
+Baselines for scale: majority-class accuracy 20.3% (septoria), uniform random over 8 classes 12.5% (macro-F1 about 0.1).
+ model            | PlantDoc macro-F1 strict (std over seeds) [image-bootstrap 95% CI] | restricted | in-distribution (PlantVillage test) | gap in points [CI]    | accuracy strict | % predictions in target_spot/spider_mites | official test/ folder only (n=69)
+ convnext_tiny    | 0.2404 (0.0136) [0.2162, 0.2636] | 0.2414 | 0.9973 | 75.7 [73.4, 78.1] | 0.322 | 0.65 | 0.234
+ swin_tiny        | 0.2213 (0.0202) [0.1956, 0.2445] | 0.2255 | 0.9968 | 77.6 [75.2, 80.1] | 0.276 | 1.24 | 0.202
+ resnet50         | 0.2155 (0.0223) [0.1915, 0.2380] | 0.2155 | 0.9951 | 78.0 [75.7, 80.4] | 0.277 | 0.13 | 0.245
+ deit_small       | 0.2114 (0.0179) [0.1877, 0.2348] | 0.2119 | 0.9948 | 78.3 [76.0, 80.7] | 0.272 | 0.62 | 0.205
+ mobilevit_s      | 0.2076 (0.0179) [0.1849, 0.2290] | 0.2099 | 0.9958 | 78.8 [76.7, 81.1] | 0.294 | 0.73 | 0.228
+ efficientnet_b0  | 0.1829 (0.0163) [0.1632, 0.2020] | 0.1829 | 0.9971 | 81.4 [79.5, 83.4] | 0.288 | 0.13 | 0.151
+HEADLINE: macro-F1 falls from ~0.995-0.997 (lab) to 0.18-0.24 (field), a drop of 76-81 points; accuracy 27-32% is only modestly above the 20.3% majority baseline. Seed-to-seed std is small (0.014-0.022), so the collapse is robust.
+ The label-space mismatch is NOT the explanation (restricted vs strict identical within 0.004; target_spot/spider_mites predicted for only 0.1-1.2% of images).
+Ranking changes: in-distribution all six models are within 0.25 points; in the field EfficientNet-B0 (4M params, "best accuracy per cost" in the lab) is the worst and ConvNeXt-T the best. Spearman rank correlation lab vs field about 0.26 (n=6, no inference).
+ Pairwise (paired bootstrap over images, B=5000, Holm over 15): convnext > efficientnet adj p = 0.0060; swin > efficientnet 0.0112; mobilevit > efficientnet 0.0156; convnext > mobilevit 0.0240; resnet50 vs efficientnet 0.0572; convnext vs deit 0.120; convnext vs resnet50 0.173; convnext vs swin 0.344; all other pairs 1.0.
+ Reading: only EfficientNet-B0 is reliably worse; the other five are not separable. Absolute differences (about 6 points) are small compared with the 76-81 point collapse.
+Per-class recall (strict, range over models): early_blight 0.53-0.78, late_blight 0.51-0.70, septoria 0.25-0.55, YLCV 0.11-0.33, bacterial_spot 0.01-0.14, mosaic 0.01-0.11, healthy 0.01-0.10, leaf_mold 0.02-0.08.
+ Most frequent errors (average per run): septoria->early_blight 67.0 images (44% of septoria), bacterial->early_blight 47.0 (43%), leaf_mold->late_blight 45.5 (50%), bacterial->septoria 37.2 (34%), late->early 32.1 (29%), healthy->late_blight 28.8 (46%), mosaic->early_blight 23.5 (43%).
+ The models collapse onto the blight / septoria classes; 'healthy' field leaves are called diseased about 95% of the time (caveat: PlantDoc 'Tomato leaf' may carry unlabelled symptoms).
+CAVEATS: (1) POSITIVE CONTROL STILL PENDING: run scripts/eval_fieldset.py --dataset plantvillage_test (cell notebooks/kaggle_control_cell.txt) to show the same weights and code path reproduce the recorded lab accuracy and the saved predictions (agreement >= 0.995); only then call the result established.
+ (2) PlantDoc = web-scraped crops with label noise, variable resolution (small images upscaled to 224), squash-resize of non-square crops; one dataset is not "the field". (3) A second field set is still needed (Tomato-Village not checked).
+ The earlier literature table (rows 28-30 etc.) also reported large lab-to-field drops; compare quantitatively only after verifying those numbers in the papers.
+WHY IT MATTERS: together with the source confound (family->class 0.9999), the background-only classifier (macro-F1 0.81) and the leakage audit, this supports the main message: leakage-controlled PlantVillage accuracy is not evidence of field readiness.
+OPTIONAL GAP-CLOSING EXPERIMENTS (proposal; needs the author's decision; rules: tune ONLY on PlantVillage validation, evaluate PlantDoc once per configuration, report all, never train on PlantDoc):
+ (A) photometric + blur + JPEG augmentation (this is RQ3's "lighting augmentation recovers?"), (B) background randomisation (leaf cut-out pasted on random backgrounds; start with an HSV leaf mask, SAM masks later), (C) frozen foundation features (e.g. DINOv2 ViT-S/14, linear probe trained on PlantVillage only; RQ4's self-supervised idea).
+ Rough GPU cost 1-3 h each (UNMEASURED).
+NEXT: (1) positive control (CPU/GPU, minutes); (2) decide gap-closing set; (3) RQ3 robustness inference; (4) RQ2 enhancement; (5) RQ4 low-data; (6) second field set; (7) start writing (introduction, related work, methods); D5 segmentation optional.
+
 ## 7. How to resume in a new session
 Paste this file, then say which deliverable to continue. Run `python scripts/smoke_test.py` after
 cloning to confirm the environment.
