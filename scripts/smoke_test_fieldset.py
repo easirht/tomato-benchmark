@@ -125,6 +125,36 @@ def main():
     t5 = bad < 0.05 and same > 0.05
     print(f"[5] pairwise: 5% vs 40% error detected (Holm p={bad:.4f}), equal error rates not (Holm p={same:.3f}): {'PASS' if t5 else 'FAIL'}")
     ok &= bool(t5)
+    # ---- 6. positive-control mode on a fake 'PlantVillage' (recorded accuracy set to what the weights really give)
+    pv = tmp / "pv"
+    rows = []
+    rng2 = np.random.default_rng(3)
+    for i in range(60):
+        c = i % K
+        d = pv / f"Tomato___{names[c]}"
+        d.mkdir(parents=True, exist_ok=True)
+        Image.fromarray(np.clip(np.array([20 + 22 * c, 230 - 22 * c, 60]) + rng2.normal(0, 10, (64, 64, 3)), 0, 255).astype(np.uint8)).save(d / f"{i}.JPG")
+        rows.append({"image_id": 500 + i, "rel_path": f"Tomato___{names[c]}/{i}.JPG", "class_name": names[c], "label": c, "split": "test"})
+    pd.DataFrame(rows).to_csv(tmp / "fake_split.csv", index=False)
+    r1 = subprocess.run([sys.executable, str(REPO / "scripts" / "eval_fieldset.py"), "--dataset", "plantvillage_test", "--local", str(tmp / "verA"),
+                         "--pv-root", str(pv), "--split-file", str(tmp / "fake_split.csv"), "--out", str(tmp / "ctl1"), "--image-size", "64",
+                         "--workers", "0", "--platform", "local"], capture_output=True, text=True)
+    idx2 = pd.read_csv(tmp / "ctl1" / "inference_index.csv")
+    ysplit = pd.read_csv(tmp / "fake_split.csv").label.values
+    for rid in idx2.run_id:                                  # pretend training recorded exactly this accuracy
+        acc = float((np.load(tmp / "ctl1" / f"{rid}_logits.npy").argmax(1) == ysplit).mean())
+        fr = tmp / "verA" / "runs" / rid / "final_record.json"
+        rec = json.loads(fr.read_text())
+        rec["test_accuracy"] = acc
+        fr.write_text(json.dumps(rec))
+    r2 = subprocess.run([sys.executable, str(REPO / "scripts" / "eval_fieldset.py"), "--dataset", "plantvillage_test", "--local", str(tmp / "verA"),
+                         "--pv-root", str(pv), "--split-file", str(tmp / "fake_split.csv"), "--out", str(tmp / "ctl2"), "--image-size", "64",
+                         "--workers", "0", "--platform", "local"], capture_output=True, text=True)
+    c_ok = r1.returncode == 0 and r2.returncode == 0 and "CONTROL RESULT" in r2.stdout and r2.stdout.strip().endswith("PASS")
+    print(f"[6] positive-control mode runs and reports PASS when accuracy matches the recorded one: {'PASS' if c_ok else 'FAIL'}")
+    if not c_ok:
+        print(r2.stdout[-600:], r2.stderr[-600:])
+    ok &= bool(c_ok)
     print("\nALL CHECKS PASSED" if ok else "\nSOME CHECKS FAILED")
     sys.exit(0 if ok else 1)
 

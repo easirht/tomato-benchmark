@@ -6,6 +6,10 @@
 Versions are processed sequentially (kagglehub mounts all versions at the same path). For every main_benchmark run it loads best.pt
 (the best-VALIDATION weights), runs the frozen eval transform (resize to 224x224, model-specific normalisation) and saves the logits.
 bg_test runs are skipped. GPU is optional (a few minutes on CPU is enough for ~750 images x 30 models; GPU is faster).
+
+POSITIVE CONTROL (--dataset plantvillage_test): the same weights and the same code path are run on the PlantVillage TEST images of the frozen
+split and the accuracy must equal the accuracy recorded during training. If it does, a poor field score is not a loading/preprocessing bug.
+    python scripts/eval_fieldset.py --dataset plantvillage_test --pv-root /kaggle/input/plantvillage-dataset/color --out /kaggle/working/control_out
 """
 import argparse
 import copy
@@ -48,20 +52,31 @@ def main():
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--image-size", type=int, default=224)
     ap.add_argument("--platform", default=None)
+    ap.add_argument("--dataset", choices=["plantdoc", "plantvillage_test"], default="plantdoc")
+    ap.add_argument("--pv-root", default="/kaggle/input/plantvillage-dataset/color", help="PlantVillage 'color' folder (control only)")
+    ap.add_argument("--split-file", default=str(REPO / "splits" / "split_v2.csv"))
     a = ap.parse_args()
 
     root, out = Path(a.root), Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    if not root.is_dir():
+    control = a.dataset == "plantvillage_test"
+    if control:
+        root = Path(a.pv_root)
+    elif not root.is_dir():
         print("cloning PlantDoc (needs Internet on) ...")
         subprocess.run(["git", "clone", "-q", "--depth", "1", "https://github.com/pratikkayal/PlantDoc-Dataset.git", str(root)], check=True)
 
     cfg = load_config(REPO / "configs", exp="main_benchmark", platform=a.platform, repo_root=REPO)
     class_names = cfg["data"]["class_names"]
     tags = {m["name"]: m.get("tag") for m in cfg["protocol"]["models_main"]}
-    df = build_plantdoc_list(root, class_names)
-    df.to_csv(out / "plantdoc_list.csv", index=False)
-    print(f"PlantDoc tomato list: {len(df)} images; per class:\n{df.groupby('class_name').size().to_string()}")
+    if control:
+        sp = pd.read_csv(a.split_file)
+        df = sp[sp.split == "test"][["image_id", "rel_path", "label", "class_name"]].reset_index(drop=True)
+        print(f"CONTROL: PlantVillage test images of the frozen split: {len(df)} (root {root})")
+    else:
+        df = build_plantdoc_list(root, class_names)
+        df.to_csv(out / "plantdoc_list.csv", index=False)
+        print(f"PlantDoc tomato list: {len(df)} images; per class:\n{df.groupby('class_name').size().to_string()}")
 
     cuda = torch.cuda.is_available()
     device = torch.device("cuda" if cuda else "cpu")
@@ -69,7 +84,7 @@ def main():
     loader = make_loader(ds, a.batch, False, a.workers, 0, cuda)
     print(f"device: {device}")
 
-    rows = []
+    rows, diffs, agrees = [], [], []
     for tag_v, vroot in version_roots(a):
         rd = vroot / "runs"
         if not rd.is_dir():
@@ -100,12 +115,30 @@ def main():
             rows.append({"run_id": rec["run_id"], "model": rec["model"], "seed": int(rec["seed"]), "version": tag_v,
                          "in_dist_test_macro_f1": float(rec["test_macro_f1"]), "in_dist_test_acc": float(rec["test_accuracy"])})
             n += 1
-            print(f"  {tag_v} {rec['model']:30s} seed {rec['seed']}: done ({n})", flush=True)
+            note = ""
+            if control:
+                acc = float((logits.argmax(1) == y).mean())
+                diffs.append(abs(acc - float(rec["test_accuracy"])))
+                note = f"  acc now {acc:.4f} vs recorded {float(rec['test_accuracy']):.4f}"
+                tp = d / "test_predictions.csv"
+                if tp.exists():                                    # per-image agreement with the predictions saved at training time
+                    rp = pd.read_csv(tp, usecols=["image_id", "y_pred"]).set_index("image_id").y_pred
+                    agree = float((logits.argmax(1) == rp.reindex(ids).values).mean())
+                    agrees.append(agree)
+                    note += f", per-image agreement {agree:.4f}"
+            print(f"  {tag_v} {rec['model']:30s} seed {rec['seed']}: done ({n}){note}", flush=True)
             del model
             if cuda:
                 torch.cuda.empty_cache()
         pd.DataFrame(rows).to_csv(out / "inference_index.csv", index=False)       # saved after every version
-    print(f"\n{len(rows)} runs evaluated; logits + inference_index.csv + plantdoc_list.csv in {out}")
+    print(f"\n{len(rows)} runs evaluated; logits + inference_index.csv in {out}")
+    if control:
+        worst = max(diffs) if diffs else float("nan")
+        low = min(agrees) if agrees else 1.0
+        verdict = "PASS" if diffs and worst < 0.002 and low >= 0.995 else "FAIL"
+        print(f"CONTROL RESULT: max |accuracy now - accuracy recorded in training| over {len(diffs)} runs = {worst:.5f}; "
+              f"lowest per-image agreement with the saved predictions = {low:.4f} "
+              f"(PASS if accuracy differs by < 0.002 and agreement >= 0.995; tiny differences are fp16/batch effects): {verdict}")
 
 
 if __name__ == "__main__":
