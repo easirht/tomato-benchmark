@@ -55,6 +55,7 @@ def main():
     ap.add_argument("--dataset", choices=["plantdoc", "plantvillage_test"], default="plantdoc")
     ap.add_argument("--pv-root", default="/kaggle/input/plantvillage-dataset/color", help="PlantVillage 'color' folder (control only)")
     ap.add_argument("--split-file", default=str(REPO / "splits" / "split_v2.csv"))
+    ap.add_argument("--input-root", default="/kaggle/input", help="searched for the PlantVillage color folder if --pv-root does not exist")
     a = ap.parse_args()
 
     root, out = Path(a.root), Path(a.out)
@@ -72,6 +73,11 @@ def main():
     if control:
         sp = pd.read_csv(a.split_file)
         df = sp[sp.split == "test"][["image_id", "rel_path", "label", "class_name"]].reset_index(drop=True)
+        if not (root / df.rel_path.iloc[0]).exists():          # Kaggle mounts datasets at /kaggle/input/datasets/<owner>/<name>/ in newer containers
+            from tomatobench.data import find_color_root
+            found = find_color_root(a.input_root)
+            print(f"[warn] {root} does not contain the images; using {found} instead")
+            root = found
         print(f"CONTROL: PlantVillage test images of the frozen split: {len(df)} (root {root})")
     else:
         df = build_plantdoc_list(root, class_names)

@@ -1,9 +1,9 @@
 # POSITIVE CONTROL for the PlantDoc result. ONE Python cell for the helper notebook (NOT %%bash). Internet = on.
 # BEFORE running: Add Input > Datasets > "PlantVillage Dataset" by Abdallah Ali (1142 upvotes, 4 GB) so that
-# /kaggle/input/plantvillage-dataset/color exists. Accelerator GPU T4 (faster) or None. Do NOT click Save Version.
+# a folder named color (with Tomato___... subfolders) exists somewhere under /kaggle/input (the script finds it by itself). Accelerator GPU T4 (faster) or None. Do NOT click Save Version.
 !rm -rf /kaggle/working/tomato-benchmark
 !git clone -q https://github.com/easirht/tomato-benchmark.git /kaggle/working/tomato-benchmark
 %cd /kaggle/working/tomato-benchmark
 !pip install -q timm==1.0.11
-!ls /kaggle/input
-%run scripts/eval_fieldset.py --dataset plantvillage_test --pv-root /kaggle/input/plantvillage-dataset/color --out /kaggle/working/control_out
+!find /kaggle/input -maxdepth 4 -type d | head -20
+%run scripts/eval_fieldset.py --dataset plantvillage_test --out /kaggle/working/control_out
